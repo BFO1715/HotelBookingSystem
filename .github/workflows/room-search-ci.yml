@@ -1,21 +1,16 @@
-
 name: Room Search CI
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - 'room-search-service/**'
       - '.github/workflows/room-search-ci.yml'
-
   pull_request:
-    branches:
-      - main
+    branches: [main]
     paths:
       - 'room-search-service/**'
       - '.github/workflows/room-search-ci.yml'
-
   workflow_dispatch:
 
 permissions:
@@ -25,17 +20,16 @@ jobs:
   build-and-test:
     name: Build and Test Room Search
     runs-on: ubuntu-latest
-
     defaults:
       run:
         working-directory: room-search-service
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -50,3 +44,30 @@ jobs:
 
       - name: Build and run all tests
         run: ./mvnw --batch-mode clean verify
+
+  publish-image:
+    name: Publish Room Search to ECR
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: codebuild-hotel-booking-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 15
+    env:
+      AWS_REGION: eu-north-1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Log in to Amazon ECR using the CodeBuild role
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push the ARM64 image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          set -eu
+          IMAGE="$REGISTRY/room-search-service:$GITHUB_SHA"
+          docker build --platform linux/arm64 -t "$IMAGE" ./room-search-service
+          docker push "$IMAGE"
+          echo "Published $IMAGE" >> "$GITHUB_STEP_SUMMARY"
