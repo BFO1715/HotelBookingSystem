@@ -1,5 +1,6 @@
 package com.hotelbooking.booking.controller;
 
+import com.hotelbooking.booking.config.SecurityConfig;
 import com.hotelbooking.booking.dto.BookingQuote;
 import com.hotelbooking.booking.model.Booking;
 import com.hotelbooking.booking.service.BookingService;
@@ -10,23 +11,27 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.security.Principal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(BookingController.class)
+@Import(SecurityConfig.class)
 class BookingControllerTest {
 
     @Autowired
@@ -39,11 +44,8 @@ class BookingControllerTest {
 
     private static final String USER_ID = "customer-001";
 
-    private static final Principal CUSTOMER =
-            () -> USER_ID;
-
     private static final LocalDate DATE =
-            LocalDate.of(2027, 1, 15);
+            LocalDate.now(ZoneId.of("Europe/London")).plusDays(7);
 
     private static final BigDecimal BASE_PRICE =
             new BigDecimal("175.00");
@@ -54,10 +56,18 @@ class BookingControllerTest {
     private static final String VALID_REQUEST = """
             {
                 "roomId": 4,
-                "bookingDate": "2027-01-15",
+                "bookingDate": "%s",
                 "quotedPrice": 262.50
             }
-            """;
+            """.formatted(DATE);
+
+    // Simulate an authenticated customer using a mock JWT
+    private static RequestPostProcessor customerJwt() {
+
+        return jwt().jwt(token -> token
+                .subject(USER_ID)
+                .claim("token_use", "access"));
+    }
 
     // Create a simulated confirmed booking
     private Booking createBooking() {
@@ -94,7 +104,7 @@ class BookingControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.roomId").value(4))
                 .andExpect(jsonPath("$.bookingDate")
-                        .value("2027-01-15"))
+                        .value(DATE.toString()))
                 .andExpect(jsonPath("$.available")
                         .value(available));
     }
@@ -125,7 +135,7 @@ class BookingControllerTest {
                 .andExpect(jsonPath("$.location").value("Dundee"))
                 .andExpect(jsonPath("$.capacity").value(25))
                 .andExpect(jsonPath("$.bookingDate")
-                        .value("2027-01-15"))
+                        .value(DATE.toString()))
                 .andExpect(jsonPath("$.basePrice").value(175.00))
                 .andExpect(jsonPath("$.forecastTemperature")
                         .value(-5))
@@ -149,7 +159,7 @@ class BookingControllerTest {
         )).thenReturn(booking);
 
         mockMvc.perform(post("/api/bookings")
-                        .principal(CUSTOMER)
+                        .with(customerJwt())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(VALID_REQUEST))
                 .andExpect(status().isCreated())
@@ -170,7 +180,7 @@ class BookingControllerTest {
                 .thenReturn(List.of(booking));
 
         mockMvc.perform(get("/api/bookings")
-                        .principal(CUSTOMER))
+                        .with(customerJwt()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].bookingId").value(1))
@@ -191,7 +201,7 @@ class BookingControllerTest {
                 .thenReturn(booking);
 
         mockMvc.perform(get("/api/bookings/1")
-                        .principal(CUSTOMER))
+                        .with(customerJwt()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.bookingId").value(1))
                 .andExpect(jsonPath("$.roomId").value(4))
@@ -211,7 +221,7 @@ class BookingControllerTest {
                 ));
 
         mockMvc.perform(get("/api/bookings/999")
-                        .principal(CUSTOMER))
+                        .with(customerJwt()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.status").value("error"))
                 .andExpect(jsonPath("$.message")
@@ -229,6 +239,10 @@ class BookingControllerTest {
 
         mockMvc.perform(get(endpoint))
                 .andExpect(status().isUnauthorized())
+                .andExpect(header().string(
+                        "WWW-Authenticate", "Bearer"))
+                .andExpect(content().contentTypeCompatibleWith(
+                        MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.status").value("error"))
                 .andExpect(jsonPath("$.message")
                         .value("Authentication is required"));
@@ -244,6 +258,10 @@ class BookingControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(VALID_REQUEST))
                 .andExpect(status().isUnauthorized())
+                .andExpect(header().string(
+                        "WWW-Authenticate", "Bearer"))
+                .andExpect(content().contentTypeCompatibleWith(
+                        MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.status").value("error"))
                 .andExpect(jsonPath("$.message")
                         .value("Authentication is required"));
@@ -287,13 +305,13 @@ class BookingControllerTest {
         String request = """
                 {
                     "roomId": 4,
-                    "bookingDate": "2027-01-15",
+                    "bookingDate": "%s",
                     "quotedPrice": -10.00
                 }
-                """;
+                """.formatted(DATE);
 
         mockMvc.perform(post("/api/bookings")
-                        .principal(CUSTOMER)
+                        .with(customerJwt())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(request))
                 .andExpect(status().isBadRequest())
@@ -309,7 +327,7 @@ class BookingControllerTest {
     void shouldRejectMalformedJson() throws Exception {
 
         mockMvc.perform(post("/api/bookings")
-                        .principal(CUSTOMER)
+                        .with(customerJwt())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{invalid-json}"))
                 .andExpect(status().isBadRequest())
@@ -335,7 +353,7 @@ class BookingControllerTest {
         ));
 
         mockMvc.perform(post("/api/bookings")
-                        .principal(CUSTOMER)
+                        .with(customerJwt())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(VALID_REQUEST))
                 .andExpect(status().isConflict())
