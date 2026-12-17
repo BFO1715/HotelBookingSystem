@@ -1,0 +1,118 @@
+name: Weather Service CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'weather-service/**'
+      - '.github/workflows/weather-ci.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'weather-service/**'
+      - '.github/workflows/weather-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Prevent overlapping publishing jobs
+concurrency:
+  group: weather-${{ github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-test:
+    name: Build and Test Weather Service
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: weather-service
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: weather-service/pom.xml
+
+      - name: Make Maven wrapper executable
+        run: chmod +x mvnw
+
+      - name: Build and run all tests
+        run: ./mvnw --batch-mode clean verify
+
+  publish-image:
+    name: Publish Weather Service to ECR
+    needs: build-and-test
+
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    runs-on: codebuild-hotel-booking-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
+
+    timeout-minutes: 15
+
+    env:
+      AWS_REGION: eu-north-1
+      AWS_PAGER: ''
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Log in to Amazon ECR using the CodeBuild role
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push the ARM64 image
+        id: publish
+        shell: bash
+
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+
+        run: |
+          set -euo pipefail
+
+          IMAGE="$REGISTRY/weather-service:$GITHUB_SHA"
+
+          docker build --platform linux/arm64 \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE" ./weather-service
+
+          docker push "$IMAGE" | tee "$RUNNER_TEMP/weather-push.log"
+
+          digest=$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' "$RUNNER_TEMP/weather-push.log" | tail -1)
+
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "::error::No ECR digest in Docker output"
+            exit 1
+          }
+
+          # Verify the published image in Amazon ECR
+          stored=$(aws ecr describe-images \
+            --repository-name weather-service \
+            --image-ids "imageTag=$GITHUB_SHA" \
+            --query 'imageDetails[0].imageDigest' \
+            --output text)
+
+          if [[ "$stored" != "$digest" ]]; then
+            echo "::error::ECR returned a different digest for $GITHUB_SHA"
+            exit 1
+          fi
+
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Published $IMAGE ($digest)" >> "$GITHUB_STEP_SUMMARY"
