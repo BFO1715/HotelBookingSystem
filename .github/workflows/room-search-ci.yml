@@ -1,4 +1,4 @@
-name: Room Search CI
+name: Room Search CI/CD
 
 on:
   push:
@@ -15,6 +15,11 @@ on:
 
 permissions:
   contents: read
+
+# Avoid overlapping main deployments. PR checks can run independently.
+concurrency:
+  group: room-search-${{ github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   build-and-test:
@@ -48,6 +53,8 @@ jobs:
   publish-image:
     name: Publish Room Search to ECR
     needs: build-and-test
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: codebuild-hotel-booking-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 15
@@ -63,11 +70,100 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Build and push the ARM64 image
+        id: publish
+        shell: bash
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
-          set -eu
+          set -euo pipefail
           IMAGE="$REGISTRY/room-search-service:$GITHUB_SHA"
-          docker build --platform linux/arm64 -t "$IMAGE" ./room-search-service
-          docker push "$IMAGE"
-          echo "Published $IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          docker build --platform linux/arm64 --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE" ./room-search-service
+          docker push "$IMAGE" | tee "$RUNNER_TEMP/room-push.log"
+          digest=$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' "$RUNNER_TEMP/room-push.log" | tail -1)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::No ECR digest in Docker output"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Published $IMAGE ($digest)" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy and verify Room Search on ECS
+    needs: publish-image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: codebuild-hotel-booking-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 15
+    env:
+      AWS_REGION: eu-north-1
+      AWS_PAGER: ''
+      SERVICE_ARN: arn:aws:ecs:eu-north-1:124444859515:service/default/room-search-service
+      REPOSITORY: 124444859515.dkr.ecr.eu-north-1.amazonaws.com/room-search-service
+      DIGEST: ${{ needs.publish-image.outputs.digest }}
+      API_URL: https://ro-2e899ff193b64a20995e1f2678535be8.ecs.eu-north-1.on.aws
+    steps:
+      - name: Update the Express Mode image and check the canary deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Missing image digest"; exit 1; }
+          image="$REPOSITORY@$DIGEST"
+          current_image() {
+            aws ecs describe-express-gateway-service --service-arn "$SERVICE_ARN" \
+              --query 'service.activeConfigurations[].primaryContainer.image' --output text
+          }
+          # On a rerun, monitor the existing revision instead of deploying it twice.
+          revision=$(aws ecs describe-express-gateway-service --service-arn "$SERVICE_ARN" \
+            --query "service.activeConfigurations[?primaryContainer.image=='$image'].serviceRevisionArn | [0]" --output text)
+          if [[ -z "$revision" || "$revision" == None ]]; then
+            # Change only the image on the existing Express Mode service.
+            revision=$(aws ecs update-express-gateway-service --service-arn "$SERVICE_ARN" \
+              --primary-container "image=$image" \
+              --query 'service.targetConfiguration.serviceRevisionArn' --output text)
+          fi
+          [[ "$revision" == arn:*:service-revision/* ]] || { echo "::error::No ECS revision returned. Check ECS Deployments."; exit 1; }
+          echo "Target revision: $revision"
+
+          # A healthy previous version after rollback must never count as a successful release.
+          for attempt in {1..50}; do
+            state=$(aws ecs list-service-deployments --service "$SERVICE_ARN" \
+              --query "serviceDeployments[?targetServiceRevisionArn=='$revision'].status | [0]" --output json | \
+              python3 -c 'import json, sys; print(json.load(sys.stdin) or "PENDING")')
+            echo "Check $attempt of 50: $state"
+            case "$state" in
+              SUCCESSFUL)
+                active=$(current_image)
+                if [[ "$active" == "$image" ]]; then
+                  echo "ECS deployed $revision ($DIGEST)" >> "$GITHUB_STEP_SUMMARY"
+                  exit 0
+                fi
+                ;;
+              ROLLBACK_*|STOP*)
+                echo "::error::ECS reported $state for $revision. Check ECS Deployments and Logs."
+                exit 1
+                ;;
+            esac
+            sleep 15
+          done
+          echo "::error::Deployment unconfirmed. Check ECS before retrying. The deployment may still be running."
+          exit 1
+
+      - name: Verify the public Room Search API
+        shell: bash
+        run: |
+          set -euo pipefail
+          for endpoint in locations rooms; do
+            curl --fail --silent --show-error --max-time 10 --retry 2 \
+              "$API_URL/api/$endpoint" -o "$RUNNER_TEMP/$endpoint.json"
+            python3 - "$endpoint" "$RUNNER_TEMP/$endpoint.json" <<'PY'
+          import json, sys
+          name, path = sys.argv[1:]
+          with open(path, encoding="utf-8") as stream:
+              rows = json.load(stream)
+          field = {"locations": "locationId", "rooms": "roomId"}[name]
+          if not isinstance(rows, list) or not rows or not all(
+              isinstance(row, dict) and field in row for row in rows
+          ):
+              raise SystemExit(f"Unexpected response from /api/{name}")
+          print(f"Verified /api/{name}: {len(rows)} records")
+          PY
+          done
+          echo "Verified [locations]($API_URL/api/locations) and [rooms]($API_URL/api/rooms) for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+
