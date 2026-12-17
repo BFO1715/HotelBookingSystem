@@ -16,12 +16,14 @@ on:
 permissions:
   contents: read
 
-# Prevent overlapping publishing jobs
+# Prevent overlapping deployments
 concurrency:
   group: weather-${{ github.event_name == 'push' && 'main' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
+
+  # Stage 1 - Build and automated testing
   build-and-test:
     name: Build and Test Weather Service
     runs-on: ubuntu-latest
@@ -50,6 +52,7 @@ jobs:
       - name: Build and run all tests
         run: ./mvnw --batch-mode clean verify
 
+  # Stage 2 - Build and publish Docker image
   publish-image:
     name: Publish Weather Service to ECR
     needs: build-and-test
@@ -102,7 +105,6 @@ jobs:
             exit 1
           }
 
-          # Verify the published image in Amazon ECR
           stored=$(aws ecr describe-images \
             --repository-name weather-service \
             --image-ids "imageTag=$GITHUB_SHA" \
@@ -116,3 +118,129 @@ jobs:
 
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Published $IMAGE ($digest)" >> "$GITHUB_STEP_SUMMARY"
+
+  # Stage 3 - Automated ECS deployment and verification
+  deploy:
+    name: Deploy and verify Weather Service on ECS
+    needs: publish-image
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    runs-on: codebuild-hotel-booking-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
+
+    timeout-minutes: 20
+
+    env:
+      AWS_REGION: eu-north-1
+      AWS_PAGER: ''
+      SERVICE_ARN: arn:aws:ecs:eu-north-1:124444859515:service/default/weather-service
+      REPOSITORY: 124444859515.dkr.ecr.eu-north-1.amazonaws.com/weather-service
+      DIGEST: ${{ needs.publish-image.outputs.digest }}
+
+    steps:
+      - name: Update ECS Express and verify the new revision
+        shell: bash
+        run: |
+          python3 -u - <<'PY'
+          import json, os, re, subprocess, time
+
+          arn = os.environ["SERVICE_ARN"]
+          digest = os.environ["DIGEST"]
+
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              raise SystemExit("Missing or invalid image digest")
+
+          image = os.environ["REPOSITORY"] + "@" + digest
+
+          def ecs(*args):
+              return json.loads(subprocess.check_output(
+                  ["aws", "ecs", *args, "--output", "json"]
+              ))
+
+          def active():
+              data = ecs("describe-express-gateway-service", "--service-arn", arn)
+              return data["service"]["activeConfigurations"]
+
+          # Reuse the matching revision when retrying
+          revision = next((c["serviceRevisionArn"] for c in active()
+                           if c["primaryContainer"]["image"] == image), None)
+
+          # Deploy the new Docker image
+          if not revision:
+              update = ecs("update-express-gateway-service", "--service-arn", arn,
+                           "--primary-container", "image=" + image)
+              revision = update["service"]["targetConfiguration"]["serviceRevisionArn"]
+
+          print("Target revision", revision)
+
+          # Monitor deployment progress
+          for attempt in range(1, 61):
+              rows = ecs("list-service-deployments", "--service", arn)["serviceDeployments"]
+
+              matches = [
+                  d for d in rows
+                  if d["targetServiceRevisionArn"] == revision
+              ]
+
+              state = max(matches, key=lambda d: d["createdAt"])["status"] if matches else "PENDING"
+
+              print(f"Check {attempt}/60 - {state}")
+
+              # Detect failed or rolled-back deployments
+              if state.startswith(("ROLLBACK", "STOP", "FAIL")):
+                  raise SystemExit("ECS deployment failed or rolled back")
+
+              # Confirm the deployed revision and image
+              if state == "SUCCESSFUL":
+                  configs = active()
+
+                  if (len(configs) == 1 and configs[0]["serviceRevisionArn"] == revision
+                          and configs[0]["primaryContainer"]["image"] == image):
+
+                      url = next(p["endpoint"] for p in configs[0]["ingressPaths"]
+                                 if p["accessType"] == "PUBLIC")
+
+                      with open(os.environ["GITHUB_ENV"], "a") as env:
+                          print("API_URL=" + url.rstrip("/"), file=env)
+
+                      print("Verified", image)
+                      break
+
+              time.sleep(15)
+
+          else:
+              raise SystemExit("Timed out waiting for the target ECS revision")
+          PY
+
+      - name: Check health and the live Edinburgh forecast
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          day=$(TZ=Europe/London date +%F)
+
+          curl -fsS --max-time 15 --retry 2 \
+            "$API_URL/actuator/health" -o health.json
+
+          curl -fsS --max-time 15 --retry 2 \
+            "$API_URL/api/weather?locationId=1&date=$day" \
+            -o forecast.json
+
+          python3 - "$day" <<'PY'
+          import json, sys
+
+          with open("health.json") as f:
+              if json.load(f).get("status") != "UP":
+                  raise SystemExit("Weather health check failed")
+
+          with open("forecast.json") as f:
+              data = json.load(f)
+
+          if (data.get("status") != "success" or data.get("location") != "Edinburgh"
+                  or data.get("date") != sys.argv[1] or type(data.get("temp")) is not int):
+              raise SystemExit("Unexpected forecast response")
+
+          print("Verified forecast", data)
+          PY
+
+          echo "Verified Weather Service for $GITHUB_SHA at $API_URL on $day." >> "$GITHUB_STEP_SUMMARY"
