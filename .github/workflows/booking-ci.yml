@@ -104,3 +104,263 @@ jobs:
 
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Verified $image ($digest)" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy and verify Booking Service on ECS
+    needs: publish-image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: codebuild-hotel-booking-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 30
+    env:
+      AWS_REGION: eu-north-1
+      AWS_PAGER: ''
+      DIGEST: ${{ needs.publish-image.outputs.digest }}
+      SERVICE_ARN: arn:aws:ecs:eu-north-1:124444859515:service/default/booking-service
+      REPO: 124444859515.dkr.ecr.eu-north-1.amazonaws.com/booking-service
+
+    steps:
+      - name: Deploy the verified image and wait for its revision
+        shell: bash
+        run: |
+          python3 -u <<'PY'
+          import json, os, re, subprocess, sys, time
+
+          arn = os.environ["SERVICE_ARN"]
+          digest = os.environ["DIGEST"]
+
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              sys.exit("Missing or invalid ECR digest")
+
+          image = os.environ["REPO"] + "@" + digest
+
+          def ecs(action, *args, data=None):
+              cmd = ["aws", "ecs", action, *args, "--output", "json"]
+              return json.loads(subprocess.check_output(cmd, input=data))
+
+          def active():
+              result = ecs("describe-express-gateway-service", "--service-arn", arn)
+              return result["service"]["activeConfigurations"]
+
+          # Retrieve the existing ECS configuration
+          configs = active()
+
+          if len(configs) != 1:
+              sys.exit("Expected one active revision. Check ECS for another rollout.")
+
+          current = configs[0]
+          container = dict(current["primaryContainer"])
+
+          # Preserve the existing database password reference
+          secrets = {
+              s["name"]: s["valueFrom"]
+              for s in container.get("secrets", [])
+          }
+
+          if not secrets.get("SPRING_DATASOURCE_PASSWORD"):
+              sys.exit("Missing database password reference. Deployment stopped.")
+
+          # Deploy the verified Docker image
+          if container["image"] == image:
+
+              revision = current["serviceRevisionArn"]
+              print("Image already configured. Checking deployment.")
+
+          else:
+
+              container["image"] = image
+
+              update = ecs(
+                  "update-express-gateway-service",
+                  "--service-arn", arn,
+                  "--primary-container", "file:///dev/stdin",
+                  data=json.dumps(container).encode()
+              )
+
+              revision = update["service"]["targetConfiguration"]["serviceRevisionArn"]
+
+          print("Target revision:", revision)
+
+          # Monitor the specific deployment for up to 20 minutes
+          deadline = time.monotonic() + 1200
+
+          while time.monotonic() < deadline:
+
+              history = ecs(
+                  "list-service-deployments",
+                  "--cluster", "default",
+                  "--service", "booking-service"
+              )["serviceDeployments"]
+
+              match = max(
+                  (
+                      d for d in history
+                      if d.get("targetServiceRevisionArn") == revision
+                  ),
+                  key=lambda d: d["createdAt"],
+                  default=None
+              )
+
+              if match:
+
+                  status = match["status"]
+
+                  print("ECS:", status)
+
+                  if status == "SUCCESSFUL":
+
+                      live = active()
+
+                      if len(live) == 1 and live[0]["serviceRevisionArn"] == revision:
+
+                          if live[0]["primaryContainer"]["image"] != image:
+                              sys.exit("Active image digest mismatch")
+
+                          break
+
+                  elif status not in ("PENDING", "IN_PROGRESS"):
+
+                      sys.exit(
+                          f"Deployment {status}: {match.get('statusReason', '')}"
+                      )
+
+              time.sleep(20)
+
+          else:
+
+              sys.exit("Timed out waiting for the target ECS revision")
+
+          print("Verified active image:", image)
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print("Verified ECS image:", image, file=summary)
+
+          PY
+
+      - name: Check live health, availability, pricing and authentication
+        shell: bash
+        env:
+          API: https://bo-f78b04eab6784e79a3ccb30df1b7313d.ecs.eu-north-1.on.aws
+        run: |
+          python3 -u <<'PY'
+          import json, os, sys
+
+          from datetime import datetime, timedelta, timezone
+          from decimal import Decimal
+          from urllib.error import HTTPError
+          from urllib.request import urlopen
+
+          def check(ok, label):
+
+              if not ok:
+                  sys.exit("FAIL - " + label)
+
+              print("PASS - " + label)
+
+          def get(path, expected=200):
+
+              try:
+                  response = urlopen(
+                      os.environ["API"] + path,
+                      timeout=20
+                  )
+
+              except HTTPError as error:
+                  response = error
+
+              with response:
+
+                  if response.status != expected:
+                      sys.exit(
+                          f"{path}: expected HTTP {expected}, got {response.status}"
+                      )
+
+                  return json.load(response, parse_float=Decimal)
+
+          # Verify application health
+          check(
+              get("/actuator/health").get("status") == "UP",
+              "Application health"
+          )
+
+          # Verify authentication enforcement
+          path = "/api/bookings"
+
+          error = get(path, 401)
+
+          check(
+              error.get("status") == "error",
+              "Anonymous bookings request rejected with 401"
+          )
+
+          # Find an available date for a read-only quotation test
+          today = datetime.now(timezone.utc).date()
+
+          for offset in range(1, 8):
+
+              day = (today + timedelta(days=offset)).isoformat()
+
+              query = "?roomId=4&date=" + day
+
+              result = get(path + "/availability" + query)
+
+              if (
+                  result.get("roomId") != 4
+                  or result.get("bookingDate") != day
+                  or type(result.get("available")) is not bool
+              ):
+                  sys.exit("Unexpected availability response")
+
+              if result["available"]:
+                  break
+
+          else:
+              sys.exit("No free Dundee date in the next seven days for the quote check")
+
+          print("PASS - Dundee availability for", day)
+
+          # Verify live microservice integration
+          quote = get(path + "/quote" + query)
+
+          check(
+              quote.get("roomId") == 4
+              and quote.get("location") == "Dundee"
+              and quote.get("bookingDate") == day,
+              "Quote matches requested room and date"
+          )
+
+          # Verify weather forecast response
+          temp = quote["forecastTemperature"]
+
+          check(
+              type(temp) is int,
+              "Forecast temperature received"
+          )
+
+          # Verify surcharge and final price calculation
+          rate = quote["surchargePercentage"]
+
+          check(
+              rate in (0, 10, 20, 30, 50),
+              "Recognised surcharge percentage"
+          )
+
+          price = Decimal("175.00") * (100 + rate) / 100
+
+          check(
+              quote["basePrice"] == 175
+              and quote["finalPrice"] == price,
+              f"Dynamic price GBP {price:.2f}"
+          )
+
+          print("=" * 60)
+          print("BOOKING SERVICE - LIVE API VERIFICATION PASSED")
+          print("=" * 60)
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(
+                  f"Live checks passed. Dundee, {day}, "
+                  f"{temp} C, GBP {price:.2f}.",
+                  file=summary
+              )
+
+          PY
