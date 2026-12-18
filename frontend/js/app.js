@@ -1,3 +1,4 @@
+import { setupAccount } from './account.js';
 import { checkRoom } from './api.js';
 
 const locations = [
@@ -166,16 +167,4 @@ get('search').addEventListener('submit', async event => {
     }
   }
 });
-for (const button of document.querySelectorAll('.account')) {
-  button.addEventListener('click', () => {
-    const forBooking = button.id === 'book';
-    if (forBooking && get('cost').hidden) return;
-    const selected = get('selected-quote');
-    selected.hidden = !forBooking;
-    selected.textContent = forBooking
-      ? get('result-title').textContent + ' · ' + get('total').textContent
-      : '';
-    get('account-title').textContent = button.textContent.trim();
-    get('account').showModal();
-  });
-}
+setupAccount();

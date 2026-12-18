@@ -1,11 +1,11 @@
-"""Local ConFab preview for Codespaces. Only serves public assets and read-only room enquiries."""
+"""Local ConFab preview for Codespaces. Read-only enquiries and authenticated booking history."""
 import json
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parent
 ROOMS = "https://ro-2e899ff193b64a20995e1f2678535be8.ecs.eu-north-1.on.aws"
@@ -13,6 +13,7 @@ BOOKING = "https://bo-f78b04eab6784e79a3ccb30df1b7313d.ecs.eu-north-1.on.aws"
 ASSETS = {
     "/index.html": "text/html", "/css/styles.css": "text/css",
     "/js/app.js": "text/javascript", "/js/api.js": "text/javascript",
+    "/js/auth.js": "text/javascript", "/js/account.js": "text/javascript",
 }
 
 
@@ -53,6 +54,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(400)
         path = "/index.html" if parsed.path == "/" else parsed.path
         url = public_url(path, parsed.query)
+        if path == "/api/bookings" and not parsed.query:
+            # Only pass a Cognito access token to the fixed history endpoint.
+            auth = self.headers.get("Authorization", "")
+            if not re.fullmatch(r"Bearer [A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+", auth):
+                return self.reply(401, b'{}', 'application/json')
+            url = Request(BOOKING + "/api/bookings", headers={"Authorization": auth})
         if url:
             try:
                 with build_opener(NoRedirect).open(url, timeout=10) as response:

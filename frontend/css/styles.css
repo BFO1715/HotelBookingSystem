@@ -154,3 +154,27 @@ dialog form { margin-top: 20px; }
   .date-field { padding-inline: 12px 0; }
   .date-value { font-size: 16px; }
 }
+
+/* Customer account and booking history */
+#account { width: min(94%, 505px); max-height: 92dvh; padding: clamp(22px,4vw,36px); }
+#account .dismiss { position: absolute; right: 12px; top: 10px; margin: 0; }
+.dismiss button { width: 44px; height: 44px; justify-content: center; font: 30px/1 Arial; border-radius: 50%; }
+.dismiss button:hover { background: #edf3ea; }
+.eyebrow { color: var(--green); font: bold 20px var(--serif); }
+#account-title { margin-block: 18px 12px; }
+#account-note, #account-feedback, #reservations { overflow-wrap: anywhere; font-size: 16px; }
+#account-note { color: #405746; }
+#credentials label { display: block; margin: 15px 0; font-size: 16px; font-weight: 600; }
+#credentials input {
+  display: block; width: 100%; margin-top: 5px; padding: 11px 12px; font-weight: normal;
+  background: #fff; border: 1px solid #7f9285; border-radius: 6px; cursor: text;
+}
+#credentials input:read-only { background: #f2f4ef; }
+#credentials small { display: block; font-size: 14px; font-weight: 400; margin-top: 6px; color: #465a4b; }
+#account-feedback:not(:empty), #account-status:not(:empty) { margin: 15px 0 0; padding: 12px; background: #edf5ea; border-radius: 6px; }
+#account-feedback.error:not(:empty) { color: #802813; background: #fff0e9; }
+.account-options { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 12px; }
+.account-options button { font-size: 15px; padding: 14px 0 4px; color: var(--green); text-decoration: underline; text-underline-offset: 4px; }
+#reservations { list-style: none; padding: 0; margin: 12px 0; }
+#reservations li { border-top: 1px solid var(--line); padding: 14px 0; }
+#reservations strong { display: block; font: bold 21px/1.4 var(--serif); }

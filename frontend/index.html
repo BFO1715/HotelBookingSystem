@@ -29,8 +29,8 @@
       <nav aria-label="Main">
         <a href="#search" id="find" aria-current="location">Find a room</a>
         <a href="#locations" id="browse">Locations</a>
-        <button type="button" class="account">My bookings</button>
-        <button type="button" class="account sign"><svg aria-hidden="true"><use href="#person"/></svg>Sign in</button>
+        <button type="button" id="history" aria-haspopup="dialog">My bookings</button>
+        <button type="button" id="session" class="sign"><svg aria-hidden="true"><use href="#person"/></svg><span id="session-label">Sign in</span></button>
       </nav>
     </div>
   </header>
@@ -60,6 +60,7 @@
       </form>
       <span class="sr" id="range">Select a day within the next 90 days, including today.</span>
       <noscript>Enable JavaScript to search for a room.</noscript>
+      <p id="account-status" role="status"></p>
       <p id="notice" role="status"></p>
       <section id="result" aria-labelledby="result-title" hidden tabindex="-1">
         <div>
@@ -87,7 +88,7 @@
           </dl>
           <button type="button" id="book" class="account primary" aria-haspopup="dialog"
                   aria-controls="account" aria-describedby="result-title total">
-            Sign in to book <svg aria-hidden="true"><use href="#arrow"/></svg>
+            <span id="book-label">Sign in to book</span> <svg aria-hidden="true"><use href="#arrow"/></svg>
           </button>
         </div>
       </section>
@@ -119,10 +120,33 @@
     <form method="dialog"><button class="primary">Back to quote</button></form>
   </dialog>
   <dialog id="account" aria-labelledby="account-title">
-    <h2 id="account-title"></h2>
+    <form method="dialog" class="dismiss"><button aria-label="Close" value="cancel">×</button></form>
+    <p class="eyebrow">ConFab</p>
+    <h2 id="account-title">Sign in</h2>
     <p id="selected-quote" hidden></p>
-    <p>Sign-in and reservations are coming in the next stage of this preview. You can still check availability and prices.</p>
-    <form method="dialog"><button class="primary">Close</button></form>
+    <p id="account-note"></p>
+    <form id="credentials" method="dialog">
+      <label>Email address
+        <input id="email" type="email" autocomplete="username" required maxlength="254">
+      </label>
+      <label id="code-row" hidden>Email verification code
+        <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" required disabled maxlength="32">
+      </label>
+      <label id="password-row"><span id="password-label">Password</span>
+        <input id="password" type="password" autocomplete="current-password" required maxlength="256">
+        <small id="hint" hidden>Use at least 8 characters including an uppercase letter, a lowercase letter and a number.</small>
+      </label>
+      <button id="authenticate" type="submit" class="primary">Sign in</button>
+    </form>
+    <p id="account-feedback" role="status" aria-live="polite"></p>
+    <div class="account-options">
+      <button id="register" type="button">Create an account</button>
+      <button id="forgot" type="button">Forgot password?</button>
+      <button id="resend" type="button" hidden>Resend code</button>
+      <button id="login" type="button" hidden>Back to sign in</button>
+    </div>
+    <ul id="reservations" hidden></ul>
+    <form id="return" method="dialog" hidden><button id="return-label" class="primary">Close</button></form>
   </dialog>
 </body>
 </html>

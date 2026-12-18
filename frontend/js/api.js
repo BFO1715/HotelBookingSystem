@@ -27,3 +27,24 @@ export async function checkRoom(name, date, signal) {
   }
   return quote;
 }
+
+// The server identifies the customer from the token. No client-side user ID filter.
+export async function historyFor(token, signal) {
+  const response = await fetch('/api/bookings', {
+    headers: {Accept: 'application/json', Authorization: 'Bearer ' + token},
+    cache: 'no-store', redirect: 'error', signal
+  });
+  if (response.status === 401) {
+    const error = new Error('Session rejected');
+    error.code = 'SessionExpired';
+    throw error;
+  }
+  if (!response.ok) throw new Error('Booking history unavailable');
+  const bookings = await response.json();
+  if (!Array.isArray(bookings)) throw new Error('Unexpected history');
+  if (!bookings.length) return [];
+  // Keep records readable by room number if the locations service is unavailable.
+  const rooms = await read('/api/rooms', signal).catch(() => []);
+  const names = new Map(Array.isArray(rooms) ? rooms.map(r => [r.roomId, r.location?.name]) : []);
+  return bookings.map(b => ({...b, location: names.get(b.roomId) || 'Room ' + b.roomId}));
+}
