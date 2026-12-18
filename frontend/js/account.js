@@ -1,3 +1,4 @@
+import { reserveRoom } from './booking.js';
 import * as cognito from './auth.js';
 import { historyFor } from './api.js';
 
@@ -19,7 +20,7 @@ const messages = {
   Challenge: 'This sign-in requires an additional verification step that this preview cannot complete.'
 };
 
-export function setupAccount() {
+export function setupAccount({ currentQuote, retireQuote }) {
   const dialog = get('account');
   const form = get('credentials');
   const email = get('email');
@@ -27,7 +28,8 @@ export function setupAccount() {
   const code = get('code');
   const feedback = get('account-feedback');
   const list = get('reservations');
-  let session, expiryTimer, pending, mode, intent;
+  let session, expiryTimer, pending, mode, intent, reviewed;
+  let submitting = false;
 
   function report(text = '', error = false) {
     feedback.classList.toggle('error', error);
@@ -45,6 +47,9 @@ export function setupAccount() {
     password.value = code.value = '';
   }
   function close() {
+    if (submitting) return;
+    reviewed = undefined;
+    get('reference').textContent = '';
     cancel();
     email.value = '';
     list.replaceChildren();
@@ -59,9 +64,10 @@ export function setupAccount() {
   }
   function syncSession() {
     get('session-label').textContent = session ? 'Sign out' : 'Sign in';
-    get('book-label').textContent = session ? 'Review quote' : 'Sign in to book';
+    get('book-label').textContent = session ? 'Review booking' : 'Sign in to book';
   }
   function signOut(expired = false) {
+    if (submitting) return;
     clearTimeout(expiryTimer);
     session = undefined;
     close();
@@ -70,14 +76,25 @@ export function setupAccount() {
       ? 'Your session has expired. Please sign in again.' : 'You have signed out of this tab.';
   }
   function checkExpiry() {
-    if (session && Date.now() >= session.until) signOut(true);
+    if (!session || Date.now() < session.until) return;
+    if (submitting) {
+      clearTimeout(expiryTimer);
+      expiryTimer = setTimeout(checkExpiry, 1000);
+    } else signOut(true);
   }
   window.addEventListener('focus', checkExpiry);
-  window.addEventListener('pagehide', () => { if (session || dialog.open) signOut(); });
+  window.addEventListener('pagehide', () => {
+    if (submitting) {
+      retireQuote(reviewed, 'unknown');
+      lockReservation(false);
+    }
+    if (session || dialog.open) signOut();
+  });
 
   function screen(next, text = '') {
+    if (next === 'review' && (!reviewed || reviewed !== currentQuote())) next = 'refresh';
     mode = next;
-    const signed = next === 'review' || next === 'history';
+    const signed = !['login','register','verify','forgot','reset'].includes(next);
     const needsCode = next === 'verify' || next === 'reset';
     const needsPassword = ['login','register','reset'].includes(next);
     const newPassword = next === 'register' || next === 'reset';
@@ -85,7 +102,10 @@ export function setupAccount() {
       login: intent === 'book' ? 'Sign in to book' : 'Sign in',
       register: 'Create an account', verify: 'Verify your email',
       forgot: 'Forgot your password?', reset: 'Reset password',
-      review: 'Review your quote', history: 'My bookings'
+      review: 'Review your booking', history: 'My bookings',
+      confirmed: 'Booking confirmed', unavailable: 'Room already booked',
+      refresh: 'Check the latest quote', invalid: 'Please check your dates',
+      forbidden: 'Booking declined', unknown: 'Check your bookings'
     };
     const notes = {
       login: intent === 'history' ? 'Sign in to see your reservations.' : 'Use your ConFab email and password.',
@@ -93,15 +113,23 @@ export function setupAccount() {
       verify: 'Enter your email code or request a new one below.',
       forgot: 'Enter your account email to request a reset code.',
       reset: 'Enter the code from your email and choose a new password.',
-      review: 'You’re signed in. This is a quote only. No room has been reserved.',
+      review: 'Full day · Up to ' + reviewed?.capacity + ' delegates · Forecast ' +
+        reviewed?.forecastTemperature + '°C. Confirm to reserve this room for ' + session?.email + '.',
+      confirmed: 'Your full-day reservation has been saved to My bookings.',
+      unavailable: 'This room is already reserved for that date. Check My bookings or choose another day.',
+      refresh: 'The price or availability may have changed. Check availability again and review the new quote.',
+      invalid: 'The booking service rejected the request. Check availability again before booking.',
+      forbidden: 'This account cannot complete the booking. Please sign out and check your account.',
+      unknown: 'We could not verify the result. The reservation may have been saved. Check My bookings before trying again.',
       history: session?.email
     };
     get('account-title').textContent = titles[next];
     get('account-note').textContent = notes[next];
     const summary = get('selected-quote');
-    summary.hidden = intent !== 'book' || get('cost').hidden;
-    summary.textContent = summary.hidden ? '' :
-      get('result-title').textContent + ' · ' + get('total').textContent;
+    summary.hidden = intent !== 'book' || !reviewed;
+    summary.textContent = summary.hidden ? '' : reviewed.location + ' · ' +
+      formats.date.format(new Date(reviewed.bookingDate)) + (signed ? '' : ' · ' + formats.price.format(reviewed.finalPrice));
+    bookingControls(next);
     list.replaceChildren();
     list.hidden = next !== 'history';
     form.hidden = signed;
@@ -123,7 +151,11 @@ export function setupAccount() {
     })[next] || '';
     report(text);
     if (!dialog.open) dialog.showModal();
-    if (signed) get('return-label').focus();
+    if (signed) {
+      get('account-title').setAttribute('tabindex', '-1');
+      get('account-title').focus();
+      dialog.scrollTop = 0;
+    }
     else (needsCode ? code : email.value && needsPassword ? password : email).focus();
   }
 
@@ -152,7 +184,9 @@ export function setupAccount() {
 
   function openAccount(action) {
     checkExpiry();
-    if (action === 'book' && get('cost').hidden) return;
+    if (submitting) return;
+    reviewed = action === 'book' ? currentQuote() : undefined;
+    if (action === 'book' && (!reviewed || get('cost').hidden)) return;
     intent = action;
     if (!session) screen('login');
     else if (action === 'history') return history();
@@ -165,6 +199,56 @@ export function setupAccount() {
   for (const view of ['register','forgot','login']) {
     get(view).addEventListener('click', () => screen(view));
   }
+
+  // Only the explicit confirmation button can reach reserveRoom.
+  function bookingControls(next) {
+    const reviewing = next === 'review';
+    const confirmed = next === 'confirmed';
+    const seeHistory = confirmed || next === 'unknown' || next === 'unavailable';
+    get('reservation').hidden = !reviewing && !confirmed;
+    get('receipt').hidden = !confirmed;
+    get('confirm-booking').hidden = !reviewing;
+    get('view-bookings').hidden = !seeHistory;
+    get('return-label').classList.toggle('secondary', reviewing || seeHistory);
+    if (reviewing || confirmed) {
+      get('review-base').textContent = formats.price.format(reviewed.basePrice);
+      get('review-rate').textContent = 'Temperature surcharge (' + reviewed.surchargePercentage + '%)';
+      get('review-extra').textContent = formats.price.format(reviewed.finalPrice - reviewed.basePrice);
+      get('review-total').textContent = formats.price.format(reviewed.finalPrice);
+    }
+  }
+
+  function lockReservation(value) {
+    submitting = value;
+    dialog.setAttribute('aria-busy', String(value));
+    get('dismiss-account').disabled = get('return-label').disabled = value;
+    get('confirm-booking').disabled = value;
+    get('confirm-booking').textContent = value ? 'Confirming…' : 'Confirm booking';
+  }
+
+  async function confirmBooking() {
+    if (submitting || mode !== 'review' || !dialog.open || !reviewed) return;
+    if (!session || Date.now() >= session.until) return signOut(true);
+    if (reviewed !== currentQuote()) return screen('refresh');
+    const quote = reviewed;
+    const customer = session;
+    lockReservation(true);
+    let outcome;
+    try {
+      outcome = await reserveRoom(customer.token, quote);
+    } finally {
+      lockReservation(false);
+    }
+    retireQuote(quote, outcome.state);
+    if (session !== customer || !dialog.open) return;
+    if (outcome.state === 'expired') return signOut(true);
+    if (outcome.state === 'confirmed') {
+      get('reference').textContent = 'Booking #' + outcome.bookingId;
+    }
+    screen(outcome.state);
+  }
+  get('confirm-booking').addEventListener('click', confirmBooking);
+  get('view-bookings').addEventListener('click', () => openAccount('history'));
 
   async function perform(resending) {
     if (pending || form.hidden || !email.reportValidity()) return;

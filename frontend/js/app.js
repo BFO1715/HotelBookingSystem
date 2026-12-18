@@ -38,8 +38,9 @@ window.addEventListener('pageshow', displayDate);
 for (const name of locations) city.add(new Option(name, name));
 city.value = 'Dundee';
 
-let pending;
+let pending, activeQuote;
 function clearSearch() {
+  activeQuote = undefined;
   pending?.abort();
   pending = undefined;
   result.hidden = true;
@@ -119,6 +120,7 @@ get('price-info').addEventListener('click', () => {
 });
 
 function showResult(name,date,quote) {
+  activeQuote = quote ? Object.freeze({...quote}) : undefined;
   const dateLabel = readable.format(new Date(date));
   get('state').textContent = quote ? 'Available for the full day' : 'Already booked';
   get('state').classList.toggle('full', !quote);
@@ -167,4 +169,24 @@ get('search').addEventListener('submit', async event => {
     }
   }
 });
-setupAccount();
+setupAccount({
+  currentQuote() {
+    if (city.value !== activeQuote?.location || day.value !== activeQuote?.bookingDate) return;
+    return activeQuote;
+  },
+  retireQuote(quote, state) {
+    if (activeQuote !== quote) return;
+    activeQuote = undefined;
+    get('cost').hidden = true;
+    if (state === 'confirmed' || state === 'unavailable') {
+      get('state').textContent = 'Already booked';
+      get('state').classList.toggle('full', true);
+      get('summary').textContent = 'This room is reserved for the full day. Choose another date or location.';
+    } else {
+      result.hidden = true;
+      notice.textContent = state === 'unknown'
+        ? 'Check My bookings before trying again. The reservation may have been saved.'
+        : 'Please check availability again to get the latest price.';
+    }
+  }
+});
