@@ -1,0 +1,20 @@
+# Build from frontend/ only. Keep tests, local config and ZIPs outside the image.
+**
+!Dockerfile
+!.dockerignore
+!nginx.conf
+!start-nginx.sh
+!index.html
+!css/
+css/**
+!css/styles.css
+!js/
+js/**
+!js/account.js
+!js/api.js
+!js/app.js
+!js/auth.js
+!js/booking.js
+!images/
+images/**
+!images/*.png
