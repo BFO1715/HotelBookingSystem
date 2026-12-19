@@ -178,6 +178,20 @@ dialog form { margin-top: 20px; }
 #reservations { list-style: none; padding: 0; margin: 12px 0; }
 #reservations li { border-top: 1px solid var(--line); padding: 14px 0; }
 #reservations strong { display: block; font: bold 21px/1.4 var(--serif); }
+#reservations summary {
+  padding: 11px 0; cursor: pointer; font-weight: 600; color: var(--green);
+}
+#reservations summary:hover { text-decoration: underline; text-underline-offset: 4px; }
+#reservations dl {
+  background: #f4faf1; border: 1px solid #d6e5cf; border-radius: 8px;
+  padding: 8px clamp(10px, 3vw, 16px); font-size: 15px; font-variant-numeric: tabular-nums;
+}
+#reservations dl div { gap: 8px; padding: 6px 0; align-items: baseline; flex-wrap: wrap; }
+#reservations dd { margin-left: auto; }
+#reservations dl div:last-child {
+  margin-top: 5px; padding-top: 10px; border-top: 1px solid var(--line);
+  font-size: 17px; font-weight: bold;
+}
 
 /* Full-day reservation review and receipt */
 #reservation { margin-top: 16px; }

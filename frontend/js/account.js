@@ -5,8 +5,57 @@ import { historyFor } from './api.js';
 const get = id => document.getElementById(id);
 const formats = {
   date: new Intl.DateTimeFormat('en-GB', {dateStyle: 'long', timeZone: 'UTC'}),
+  booked: new Intl.DateTimeFormat('en-GB', {dateStyle: 'medium', timeZone: 'Europe/London'}),
   price: new Intl.NumberFormat('en-GB', {style: 'currency', currency: 'GBP'})
 };
+
+// Use the saved reservation, even if a new quote would be different.
+export function bookingItem(booking) {
+  const {bookingId, bookingDate, location, basePrice, finalPrice, forecastTemperature, createdAt} = booking;
+  const item = document.createElement('li');
+  if (!Number.isSafeInteger(bookingId) || bookingId < 1 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(bookingDate) ||
+      !Number.isFinite(Date.parse(bookingDate)) ||
+      new Date(bookingDate).toISOString().slice(0, 10) !== bookingDate ||
+      !Number.isFinite(finalPrice) || finalPrice <= 0) {
+    item.textContent = 'A booking could not be displayed. Please check again later.';
+    return item;
+  }
+  const title = document.createElement('strong');
+  title.textContent = location + ' · ' + formats.date.format(new Date(bookingDate));
+  item.append(title, 'Booking #' + bookingId + ' · Full day · ' + formats.price.format(finalPrice));
+  if (!Number.isFinite(basePrice) || basePrice < 0.01 || basePrice > finalPrice) return item;
+
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'Price breakdown';
+  summary.setAttribute('aria-label', 'Price breakdown for booking #' + bookingId);
+  const breakdown = document.createElement('dl');
+  function row(label, value) {
+    const pair = document.createElement('div');
+    const term = document.createElement('dt');
+    const amount = document.createElement('dd');
+    term.textContent = label;
+    amount.textContent = value;
+    pair.append(term, amount);
+    breakdown.append(pair);
+  }
+  if (typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt))) {
+    row('Booked on', formats.booked.format(new Date(createdAt)));
+  }
+  if (Number.isFinite(forecastTemperature)) row('Forecast at booking', forecastTemperature + '°C');
+  const basePence = Math.round(basePrice * 100);
+  const extraPence = Math.round(finalPrice * 100) - basePence;
+  const rate = Math.round(100 * extraPence / basePence);
+  const percentage = Math.round(basePence * rate / 100) === extraPence ? ' (' + rate + '%)' : '';
+  row('Full-day room hire', formats.price.format(basePrice));
+  row('Temperature surcharge' + percentage, formats.price.format(extraPence / 100));
+  row('Total for the day', formats.price.format(finalPrice));
+  details.append(summary, breakdown);
+  item.append(details);
+  return item;
+}
+
 const messages = {
   NotAuthorizedException: 'Check your email address and password and try again.',
   UserNotFoundException: 'Check your email address and password and try again.',
@@ -166,13 +215,7 @@ export function setupAccount({ currentQuote, retireQuote }) {
       const bookings = await historyFor(session.token, request.signal);
       if (pending !== request) return;
       report(bookings.length ? '' : 'You have no bookings yet.');
-      for (const booking of bookings) {
-        const item = document.createElement('li');
-        const title = document.createElement('strong');
-        title.textContent = booking.location + ' · ' + formats.date.format(new Date(booking.bookingDate));
-        item.append(title, 'Booking #' + booking.bookingId + ' · Full day · ' + formats.price.format(booking.finalPrice));
-        list.append(item);
-      }
+      for (const booking of bookings) list.append(bookingItem(booking));
     } catch (error) {
       if (pending !== request) return;
       if (error.code === 'SessionExpired') signOut(true);
