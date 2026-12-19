@@ -24,7 +24,7 @@ svg { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: currentColo
 .brand { font: bold clamp(38px, 3.24vw, 54px)/1 var(--serif); letter-spacing: -.04em; gap: .2em; }
 .brand svg { width: 1.3em; height: 1.05em; stroke: none; }
 nav { gap: clamp(22px, 3vw, 52px); font-size: clamp(16px,1.24vw,20px); }
-nav a,nav button { padding-block: 8px; }
+nav a,nav button { padding-block: 8px; min-height: 44px; display: inline-flex; align-items: center; }
 nav :is(a,button:not(.sign)):hover,nav [aria-current],.link:hover { text-decoration: underline; text-underline-offset: 8px; }
 .sign { border: 1px solid var(--green); border-radius: 7px; padding: 7px 20px; gap: .5em; }
 .sign:hover { background: #e5eedf; }
@@ -49,11 +49,11 @@ h1 { font: bold clamp(64px,5.25vw,90px)/.99 var(--serif); letter-spacing: -.031e
 .field > svg:first-child { grid-column: 1; width: 34px; height: 34px; grid-row: 1 / 3; align-self: center; }
 .field > span:first-of-type { grid-column: 2; grid-row: 1; font-weight: bold; font-size: clamp(16px,1.23vw,21px); }
 .field select,.date-value { font-size: clamp(19px,1.48vw,24px); color: #15231a; grid-column: 2; line-height: 1.28; }
-.field select { appearance: none; width: 100%; min-width: 0; }
+.field select { appearance: none; width: 100%; min-width: 0; padding-right: 25px; }
 .down { position: absolute; right: 7%; top: 38%; pointer-events: none; }
 .date-field { border-left: 1px solid #a3afa3; padding-left: 8%; }
-#day { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
-#day::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+#day { position: absolute; inset: 0; width: 100%; min-width: 0; height: 100%; opacity: 0; }
+#day:not(:focus-visible)::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
 .field:focus-within { outline: 3px solid #2570ae; outline-offset: 1px; border-radius: 4px; }
 .field select:focus { outline: none; }
 .primary { background: var(--green); border-radius: 7px; justify-content: center; color: white; padding: .65em 1em; font-size: clamp(18px,1.45vw,24px); transition: background .16s; }
@@ -65,7 +65,7 @@ h2 { font: bold clamp(36px,3.25vw,56px)/1.1 var(--serif); letter-spacing: -.025e
 .link { color: var(--green); font-size: clamp(16px,1.24vw,20px); gap: .4em; padding-block: 10px; }
 #toggle[aria-expanded=true] svg { transform: rotate(-90deg); }
 #cards { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 28px 1.5%; }
-.card { display: block; text-align: center; border-radius: 12px; }
+.card { display: block; min-width: 0; overflow-wrap: anywhere; text-align: center; border-radius: 12px; }
 .card img,.missing { display: block; width: 100%; aspect-ratio: 5 / 4; object-fit: contain; border-radius: 10px; }
 .missing { display: grid; place-items: center; font-size: 15px; color: #45564b; }
 .card .name { font: bold clamp(25px,1.9vw,34px)/1.18 var(--serif); display: block; margin: 10px 0 0; letter-spacing: -.015em; }
@@ -100,7 +100,11 @@ h2 { font: bold clamp(36px,3.25vw,56px)/1.1 var(--serif); letter-spacing: -.025e
 dl div { display:flex; justify-content: space-between; gap:20px; padding-block: 8px; }
 dd { font-weight: bold; white-space: nowrap; }
 .total { border-top: 1px solid var(--line); font-size: 1.23em; font-weight: bold; }
-dialog { width: min(92%,460px); }
+dialog {
+  width: min(92%,460px); max-height: 92vh; max-height: 92dvh;
+  overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+}
+html:has(dialog[open]) { overflow: hidden; }
 dialog::backdrop { background: #001d1490; }
 dialog form { margin-top: 20px; }
 
@@ -113,15 +117,15 @@ dialog form { margin-top: 20px; }
   #result { display: block; }
   #cost { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
 }
-@media (max-width: 720px) {
+@media (max-width: 800px) {
   .bar { display: block; padding: 13px 0 7px; position: relative; }
-  .brand { font-size: 34px; }
+  .brand { font-size: clamp(28px, 8.5vw, 34px); }
   nav { font-size: 15px; gap: 6px; margin-top: 8px; }
-  .sign { position: absolute; right: 0; top: 13px; padding: 6px 11px; }
-  .hero { background-position: 65% center; background-image: linear-gradient(90deg,#031b0cda,#061f0a45),url('../images/confab-hero.png'); }
-  .hero .wrap { padding: 44px 0 96px; }
+  .sign { position: absolute; right: 0; top: 8px; padding: 6px 11px; }
+  .hero { background-position: 61% center; background-image: linear-gradient(90deg,#031b0cde,#061f0a75),url('../images/confab-hero.png'); }
+  .hero .wrap { padding: 36px 0 84px; }
   .kicker { font-size: 12px; }
-  h1 { font-size: clamp(40px,11.7vw,64px); margin: 18px 0; }
+  h1 { font-size: clamp(34px,11.3vw,64px); margin: 16px 0; }
   .tagline { max-width: 19em; font-size: 17px; }
   .heading { flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
   h2 { font-size: 32px; }
@@ -133,16 +137,29 @@ dialog form { margin-top: 20px; }
 @media (max-width: 560px) {
   #search,#cards { grid-template-columns: minmax(0,1fr); }
   #search { padding: 17px 20px 20px; gap: 14px; }
-  .field { padding: 0; }
+  .field { padding: 0; min-height: 48px; }
   .date-field { padding-top: 12px; border-left: 0; border-top: 1px solid var(--line); }
   .down { right: 1%; }
   .heading { display: block; }
   .link { font-size: 16px; }
   #result { font-size: 15px; margin-inline: 0; }
   #cost dl > div { gap: 8px; }
+  #cost dt, #reservation dt, #reservations dt { min-width: 0; overflow-wrap: anywhere; }
+  #price-info { width: 44px; height: 44px; margin-block: -7px; }
   #cost .total { font-size: 1.12em; }
   #pricing table { font-size: 14px; }
   #pricing th,#pricing td { padding: 8px 4px; }
+}
+@media (min-width: 360px) and (max-width: 560px) {
+  #cards { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px 12px; }
+  .card .name { font-size: clamp(18px,5vw,23px); margin-top: 6px; }
+}
+@media (max-width: 359px) {
+  nav { font-size: 14px; }
+  .sign { padding-inline: 8px; }
+  .kicker { letter-spacing: .1em; }
+  #search { padding: 14px; }
+  #search .primary { padding-inline: 8px; font-size: 17px; }
 }
 /* Expose native date segments for keyboard entry. */
 #day:focus-visible {
@@ -150,7 +167,7 @@ dialog form { margin-top: 20px; }
   color: var(--ink); outline: none; font-size: 17px;
 }
 .date-field:has(#day:focus-visible) .date-value { visibility: hidden; grid-row: 2; }
-@media (min-width: 561px) and (max-width: 720px) {
+@media (min-width: 561px) and (max-width: 800px) {
   .date-field { padding-inline: 12px 0; }
   .date-value { font-size: 16px; }
 }
@@ -174,7 +191,7 @@ dialog form { margin-top: 20px; }
 #account-feedback:not(:empty), #account-status:not(:empty) { margin: 15px 0 0; padding: 12px; background: #edf5ea; border-radius: 6px; }
 #account-feedback.error:not(:empty) { color: #802813; background: #fff0e9; }
 .account-options { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 12px; }
-.account-options button { font-size: 15px; padding: 14px 0 4px; color: var(--green); text-decoration: underline; text-underline-offset: 4px; }
+.account-options button { min-height: 44px; font-size: 15px; padding: 12px 0 8px; color: var(--green); text-decoration: underline; text-underline-offset: 4px; }
 #reservations { list-style: none; padding: 0; margin: 12px 0; }
 #reservations li { border-top: 1px solid var(--line); padding: 14px 0; }
 #reservations strong { display: block; font: bold 21px/1.4 var(--serif); }
@@ -212,6 +229,13 @@ dialog form { margin-top: 20px; }
 #account[aria-busy="true"] .dismiss { visibility: hidden; }
 #account :disabled { cursor: wait; }
 @media(max-width: 420px) {
+  #account,#pricing { padding: 18px; }
+  #account-title { margin-block: 12px 9px; }
+  #reservations dl div { flex-wrap: nowrap; }
   #reservation dl { font-size: 15px; }
   #reservation .total { font-size: 17px; }
+}
+@media (max-height: 500px) {
+  #account,#pricing { padding-block: 18px; }
+  #account-title { margin-block: 10px; }
 }

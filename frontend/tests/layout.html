@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ConFab | Responsive layout checks</title>
+  <style>
+    * {box-sizing:border-box}
+    body {margin:5vh auto; max-width:850px; padding:0 5%; background:#fcf8f1; color:#102f1d; font:16px/1.5 Arial,sans-serif}
+    h1 {font:700 clamp(25px,4vw,38px) Georgia,serif; margin:6px 0}
+    b {color:#104c29}
+    table {border-collapse:collapse; width:100%; background:#fff}
+    th,td {padding:9px 12px; border-bottom:1px solid #d6dfd4; text-align:left}
+    th {color:#fff; background:#104c29}
+    tr.error, .error {color:#8b2d11; background:#fff2ed}
+    #status {padding:12px; background:#e7f2e3; font-weight:bold}
+    #status.error {background:#fff2ed}
+    iframe {position:fixed; inset:0 auto auto 0; border:0; opacity:0; pointer-events:none; z-index:-1}
+    @media(max-width:480px){th,td {padding:8px 5px; font-size:14px}}
+  </style>
+</head>
+<body>
+  <b>ConFab · Frontend tests</b>
+  <h1>Responsive layout checks</h1>
+  <p>Simulated room and account data. No live sign-ins or bookings.</p>
+  <p id="status" role="status">Loading the preview…</p>
+  <table>
+    <thead><tr><th>Viewport (px)</th><th>Checks</th><th>Result</th></tr></thead>
+    <tbody id="results"></tbody>
+  </table>
+  <p>Checks cover navigation, locations, date display, quote, surcharge, sign-in, review and expanded history. The dimensions simulate browser viewports on this device.</p>
+  <script type="module">
+    const sizes = [[320,568],[375,667],[390,844],[560,780],[561,780],[721,900],
+                   [768,1024],[844,390],[960,720],[961,720],[1024,768],[1440,900]];
+    const status = document.querySelector('#status');
+    const results = document.querySelector('#results');
+    const frame = document.createElement('iframe');
+    frame.title = 'Automated layout test';
+    frame.inert = true;
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    async function until(check, message) {
+      for (let i = 0; i < 100; ++i) {
+        if (check()) return;
+        await pause(25);
+      }
+      throw new Error(message);
+    }
+
+    async function run() {
+      // Use the current page and its modules in a separate frame. Prevent live API calls
+      // even if a future code change bypasses the simulated fetch function.
+      const response = await fetch('/index.html', {cache:'no-store'});
+      if (!response.ok) throw new Error('Preview page unavailable');
+      const html = await response.text();
+      if (!html.includes('<head>')) throw new Error('Unable to initialise the test page');
+      frame.srcdoc = html.replace('<head>', `<head><base href="/">
+        <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'">`);
+      document.body.append(frame);
+      await until(() => frame.contentDocument?.querySelectorAll('#city option').length === 30,
+        'Could not initialise all 30 locations. Check the preview server and reload.');
+      const win = frame.contentWindow;
+      const doc = frame.contentDocument;
+      const el = id => doc.getElementById(id);
+      const date = el('day').min;
+      el('credentials').autocomplete = 'off';
+      const booking = {bookingId:2, roomId:4, location:'Dunfermline', bookingDate:date,
+        basePrice:175, forecastTemperature:8, surchargePercentage:30, finalPrice:227.5,
+        capacity:25, createdAt:'2026-12-18T16:12:00Z'};
+      win.fetch = async (path, options = {}) => {
+        if (options.headers?.['X-Amz-Target']?.endsWith('.InitiateAuth')) {
+          return Response.json({AuthenticationResult:{AccessToken:'layout-test', ExpiresIn:600}});
+        }
+        if (options.method === 'POST') throw new Error('Unexpected submission');
+        if (path === '/api/rooms') return Response.json([{roomId:4, location:{name:booking.location}}]);
+        if (path.startsWith('/api/bookings/availability?')) return Response.json({...booking, available:true});
+        if (path.startsWith('/api/bookings/quote?')) return Response.json(booking);
+        if (path === '/api/bookings') return Response.json([booking]);
+        throw new Error('Unexpected test request');
+      };
+      await doc.fonts.ready;
+
+      const failures = sizes.map(() => []);
+      let count = 0;
+      async function measure(name, selectors, extra = () => true) {
+        count++;
+        for (const [i, [width, height]] of sizes.entries()) {
+          frame.width = width;
+          frame.height = height;
+          await new Promise(requestAnimationFrame);
+          const root = doc.documentElement;
+          // Read geometry after each resize, including any open dialog's own scroll area.
+          const fits = root.clientWidth > 0 && root.scrollWidth <= root.clientWidth + 1 &&
+            selectors.every(selector => {
+              const node = doc.querySelector(selector);
+              if (!node) return false;
+              const rect = node.getBoundingClientRect();
+              return rect.width > 0 && rect.left >= -1 && rect.right <= width + 1 &&
+                node.scrollWidth <= node.clientWidth + 1 &&
+                (!node.open || (rect.top >= -1 && rect.bottom <= height + 1));
+            });
+          if (win.innerWidth !== width || !fits || !extra()) failures[i].push(name);
+        }
+      }
+      const headerFits = () => {
+        const logo = doc.querySelector('.brand').getBoundingClientRect();
+        const account = el('session').getBoundingClientRect();
+        return logo.right <= account.left || logo.bottom <= account.top;
+      };
+      status.textContent = 'Checking the page at each width…';
+      await measure('Navigation', ['.bar','nav','#session','#search .primary'], headerFits);
+      el('toggle').click();
+      await measure('Locations', ['#cards','.card'], () => el('cards').children.length === 30 &&
+        [...doc.querySelectorAll('.card')].every(card => card.scrollWidth <= card.clientWidth + 1));
+      el('city').value = booking.location;
+      el('day').value = date;
+      doc.querySelector('.date-value').textContent = '30 September 2027';
+      await measure('Date', ['.field','.date-field','.date-value','#search']);
+      el('day').dispatchEvent(new win.Event('input'));
+      el('search').requestSubmit();
+      await until(() => !el('result').hidden && !el('cost').hidden, 'Quote unavailable');
+      await measure('Quote', ['#result','#cost','#book']);
+      el('price-info').click();
+      await measure('Surcharge', ['#pricing','#pricing table']);
+      el('pricing').close();
+      el('book').click();
+      await measure('Sign-in', ['#account','#credentials','#authenticate']);
+      el('email').value = 'layout-check-long-email-address@example.invalid';
+      el('password').value = 'Simulated123';
+      el('credentials').dispatchEvent(new win.Event('submit', {cancelable:true}));
+      await until(() => !el('confirm-booking').hidden, 'Booking review unavailable');
+      await measure('Review', ['#account','#reservation','#confirm-booking']);
+      el('return-label').click();
+      el('history').click();
+      await until(() => el('reservations').querySelector('details'), 'History unavailable');
+      el('reservations').querySelector('details').open = true;
+      await measure('History', ['#account','#reservations','#reservations dl','#return-label'], headerFits);
+
+      let passed = 0;
+      sizes.forEach(([width, height], i) => {
+        const row = results.insertRow();
+        row.insertCell().textContent = width + ' × ' + height;
+        row.insertCell().textContent = (count - failures[i].length) + '/' + count;
+        row.insertCell().textContent = failures[i].length ? failures[i].join(', ') : 'Pass';
+        if (failures[i].length) row.className = 'error';
+        passed += count - failures[i].length;
+      });
+      status.textContent = passed + ' of ' + count * sizes.length + ' checks passed across ' + sizes.length + ' viewport sizes.';
+      status.classList.toggle('error', passed !== count * sizes.length);
+    }
+    run().catch(error => {
+      status.className = 'error';
+      status.textContent = 'Checks incomplete. ' + error.message;
+    }).finally(() => frame.remove());
+  </script>
+</body>
+</html>

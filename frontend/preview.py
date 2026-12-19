@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent
 ROOMS = "https://ro-2e899ff193b64a20995e1f2678535be8.ecs.eu-north-1.on.aws"
 BOOKING = "https://bo-f78b04eab6784e79a3ccb30df1b7313d.ecs.eu-north-1.on.aws"
 ASSETS = {
+    "/tests/layout.html": "text/html",
     "/js/booking.js": "text/javascript",
     "/index.html": "text/html", "/css/styles.css": "text/css",
     "/js/app.js": "text/javascript", "/js/api.js": "text/javascript",
